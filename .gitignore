@@ -5,3 +5,5 @@ dist/
 .claude/
 !.env.example
 CLAUDE.local.md
+.DS_Store
+PROJECT_OVERVIEW.md
