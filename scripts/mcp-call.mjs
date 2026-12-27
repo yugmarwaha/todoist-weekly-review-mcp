@@ -12,7 +12,7 @@ if (!toolName) {
 
 const transport = new StdioClientTransport({
   command: process.execPath,
-  args: ["--env-file-if-exists=.env", "dist/index.js"],
+  args: ["dist/index.js", "--offline"],
   cwd: new URL("..", import.meta.url).pathname,
 });
 const client = new Client({ name: "dogfood-client", version: "0.0.1" });

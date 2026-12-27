@@ -2,7 +2,7 @@
   "mcpServers": {
     "todoist-weekly-review": {
       "command": "node",
-      "args": ["--env-file-if-exists=.env", "dist/index.js"]
+      "args": ["dist/index.js", "--offline"]
     }
   }
 }
