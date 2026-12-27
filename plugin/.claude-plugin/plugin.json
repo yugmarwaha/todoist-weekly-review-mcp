@@ -1,10 +1,18 @@
 {
   "name": "todoist-weekly-review",
   "displayName": "Todoist Weekly Review",
-  "version": "0.2.0",
-  "description": "Human-in-the-loop weekly review for Todoist: surfaces overdue and stale tasks with signals, proposes fixes (including splitting hidden projects), applies only what you approve. Unofficial — not affiliated with Doist.",
-  "author": { "name": "Yug Marwaha", "url": "https://github.com/yugmarwaha" },
+  "version": "0.5.0",
+  "description": "Review last week and simulate seven days with local completion history and calendar gaps. Offline by default. Unofficial, independent of Doist.",
+  "author": {
+    "name": "Yug Marwaha",
+    "url": "https://github.com/yugmarwaha"
+  },
   "repository": "https://github.com/yugmarwaha/todoist-weekly-review-mcp",
   "license": "MIT",
-  "keywords": ["todoist", "mcp", "weekly-review", "gtd"]
+  "keywords": [
+    "todoist",
+    "mcp",
+    "weekly-review",
+    "gtd"
+  ]
 }

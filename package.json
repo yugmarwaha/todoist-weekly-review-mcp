@@ -1,7 +1,7 @@
 {
   "name": "todoist-weekly-review-mcp",
-  "version": "0.2.0",
-  "description": "Thin MCP server for a Todoist weekly review: reads overdue tasks and applies human-approved fixes.",
+  "version": "0.5.0",
+  "description": "Review last week and simulate seven days with local completion history and calendar gaps. Offline by default. Unofficial, independent of Doist.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -9,11 +9,16 @@
   },
   "scripts": {
     "build": "tsc",
-    "start": "node --env-file-if-exists=.env dist/index.js",
-    "test": "npm run build && node --test dist/*.test.js",
+    "start": "node dist/index.js --offline",
+    "test": "npm run build && npm run bundle && npm run board && node --test dist/*.test.js scripts/*.test.mjs && node scripts/smoke-bundle.mjs",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --outfile=plugin/server.cjs",
     "build:plugin": "npm run bundle",
-    "prepublishOnly": "npm test"
+    "prepublishOnly": "npm test",
+    "demo": "npm run bundle && node scripts/weekly-demo.mjs",
+    "bench": "npm run build && npm run bundle && node scripts/bench-offline.mjs && node scripts/bench.mjs",
+    "board": "node scripts/board.mjs",
+    "sample": "node scripts/sample.mjs",
+    "demo:recovery": "npm run bundle && node scripts/demo.mjs"
   },
   "keywords": [
     "mcp",
