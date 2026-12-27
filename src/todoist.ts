@@ -4,8 +4,7 @@
  * tools even when TODOIST_API_TOKEN isn't set yet — only calling a tool that
  * needs Todoist requires the token.
  *
- * See README.md for the verified-endpoints table and the corrections made
- * vs. the original IMPLEMENTATION.md draft (filter endpoint, move endpoint).
+ * See ARCHITECTURE.md for contracts and retry semantics.
  */
 
 import * as os from "node:os";
@@ -99,32 +98,37 @@ export async function todoistFetch(
   try {
     response = await fetch(url, {
       method: init.method ?? "GET",
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${token}`,
         ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    throw new Error(`Network error calling Todoist API (${path}): ${message}`);
+  } catch {
+    throw new Error("Network error calling Todoist API");
   }
 
   if (response.status === 401) {
     throw new TodoistAuthError("Todoist rejected the token (401): check TODOIST_API_TOKEN");
   }
   if (response.status === 403) {
-    throw new Error(
-      "Forbidden (403): this endpoint/feature may be gated by your Todoist plan",
-    );
+    throw new Error("Forbidden (403): this endpoint/feature may be gated by your Todoist plan");
   }
   if (response.status === 429) {
-    throw new Error("Rate limited (429): retry later");
+    const header = response.headers.get("Retry-After");
+    const data = (await response.json().catch(() => null)) as {
+      error_extra?: { retry_after?: number };
+    } | null;
+    const seconds = Math.max(
+      Number(header) || 0,
+      Number(data?.error_extra?.retry_after) || 0,
+      header && isNaN(Number(header)) ? (Date.parse(header) - Date.now()) / 1000 || 0 : 0,
+    );
+    throw new RateLimit(Math.ceil(seconds) || 60);
   }
-  if (!response.ok) {
-    const bodySnippet = (await response.text().catch(() => "")).slice(0, 500);
-    throw new Error(`Todoist API error ${response.status} on ${path}: ${bodySnippet}`);
-  }
+  if (!response.ok) throw new Error(`Todoist API error ${response.status}`);
 
   if (response.status === 204) {
     return undefined;
@@ -134,7 +138,17 @@ export async function todoistFetch(
   if (!text) {
     return undefined;
   }
-  return JSON.parse(text);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid Todoist JSON");
+  }
+}
+
+export class RateLimit extends Error {
+  constructor(readonly seconds: number) {
+    super(`Rate limited (429): retry after ${seconds}s`);
+  }
 }
 
 interface CursorPage<T> {
@@ -159,6 +173,14 @@ export async function paginate<T>(pathWithoutCursor: string): Promise<T[]> {
       ? `${pathWithoutCursor}${separator}cursor=${encodeURIComponent(cursor)}`
       : pathWithoutCursor;
     const result = (await todoistFetch(path)) as CursorPage<T>;
+    if (
+      !Array.isArray(result?.results) ||
+      !(
+        result.next_cursor === null ||
+        (typeof result.next_cursor === "string" && result.next_cursor)
+      )
+    )
+      throw new Error("Invalid Todoist page");
     items.push(...result.results);
     if (result.next_cursor === null || result.next_cursor === undefined) {
       return items;
@@ -201,15 +223,17 @@ export interface TodoistProject {
   name: string;
 }
 
-export async function getUserTimezone(): Promise<string> {
-  try {
-    const user = (await todoistFetch("/user")) as { tz_info?: { timezone?: string } };
-    const tz = user?.tz_info?.timezone;
-    if (tz) return tz;
-  } catch (err) {
-    console.error("Could not fetch user timezone, falling back to server local time:", err);
-  }
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+export async function account() {
+  const user = (await todoistFetch("/user")) as { id: string; tz_info: { timezone: string } };
+  const zone = user?.tz_info?.timezone;
+  if (!user?.id || typeof zone !== "string" || !zone)
+    throw new Error("Missing Todoist account or timezone");
+  new Intl.DateTimeFormat("en", { timeZone: zone });
+  return { id: String(user.id), zone };
+}
+
+export async function getUserTimezone() {
+  return (await account()).zone;
 }
 
 export async function getAllProjects(): Promise<TodoistProject[]> {
@@ -233,10 +257,7 @@ export async function getTask(taskId: string): Promise<TodoistTask> {
   return (await todoistFetch(`/tasks/${encodeURIComponent(taskId)}`)) as TodoistTask;
 }
 
-export async function updateTask(
-  taskId: string,
-  body: Record<string, unknown>,
-): Promise<void> {
+export async function updateTask(taskId: string, body: Record<string, unknown>): Promise<void> {
   await todoistFetch(`/tasks/${encodeURIComponent(taskId)}`, { method: "POST", body });
 }
 
@@ -249,35 +270,4 @@ export async function moveTask(taskId: string, projectId: string): Promise<void>
 
 export async function closeTask(taskId: string): Promise<void> {
   await todoistFetch(`/tasks/${encodeURIComponent(taskId)}/close`, { method: "POST" });
-}
-
-/**
- * Creates a single sub-task under `parentId`. The parent implies the
- * project, so no project_id is needed. Used by apply_changes' `split`
- * action, one call per sub-task, in order.
- */
-export async function createSubtask(parentId: string, content: string): Promise<void> {
-  await todoistFetch("/tasks", {
-    method: "POST",
-    body: { content, parent_id: parentId },
-  });
-}
-
-export async function createProject(name: string): Promise<TodoistProject> {
-  return (await todoistFetch("/projects", {
-    method: "POST",
-    body: { name },
-  })) as TodoistProject;
-}
-
-/**
- * Deterministic find-or-create for move_to_project: exact (case-insensitive)
- * name match against the full project list; create it if not found. This is
- * the only server-side "logic" in apply_changes — plumbing, not judgment.
- */
-export async function findOrCreateProjectByName(name: string): Promise<TodoistProject> {
-  const projects = await getAllProjects();
-  const match = projects.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  if (match) return match;
-  return createProject(name);
 }

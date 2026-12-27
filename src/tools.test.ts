@@ -1,14 +1,9 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import {
-  mapOverdueTask,
-  mapStaleTask,
-  isStale,
-  ChangeItemSchema,
-  GetStaleTasksInputShape,
-  executeChange,
-} from "./tools.js";
+import { mapOverdueTask, mapStaleTask, isStale, GetStaleTasksInputShape } from "./tools.js";
+import { manual as ChangeItemSchema, diff, send } from "./manual.js";
+import { Task } from "./week.js";
 import type { TodoistTask } from "./todoist.js";
 import { paginate } from "./todoist.js";
 
@@ -29,7 +24,12 @@ function makeTask(overrides: Partial<TodoistTask> = {}): TodoistTask {
 
 test("mapOverdueTask includes timesRescheduled when postponed_count is present", () => {
   const task = makeTask({ postponed_count: 3 });
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.timesRescheduled, 3);
   assert.equal(out.daysOverdue, 4);
   assert.equal(out.projectName, "Work");
@@ -41,21 +41,36 @@ test("mapOverdueTask includes timesRescheduled when postponed_count is present",
 
 test("mapOverdueTask omits timesRescheduled entirely when postponed_count is absent", () => {
   const task = makeTask(); // no postponed_count
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal("timesRescheduled" in out, false);
   assert.equal(out.isRecurring, false);
 });
 
 test("mapOverdueTask handles a datetime due.date by taking the calendar date", () => {
   const task = makeTask({ due: { date: "2026-07-01T14:00:00Z" } });
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.dueDate, "2026-07-01");
   assert.equal(out.isRecurring, false);
 });
 
 test("mapOverdueTask falls back to a placeholder projectName when the id isn't in the map", () => {
   const task = makeTask({ project_id: "unknown" });
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.projectName, "(unknown project)");
   assert.equal(out.isRecurring, false);
 });
@@ -67,13 +82,23 @@ test("mapOverdueTask throws if the task has no due date", () => {
 
 test("mapOverdueTask sets isRecurring true when due.is_recurring is true", () => {
   const task = makeTask({ due: { date: "2026-07-01", is_recurring: true } });
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.isRecurring, true);
 });
 
 test("mapOverdueTask sets isRecurring false when due.is_recurring is absent", () => {
   const task = makeTask({ due: { date: "2026-07-01" } });
-  const out = mapOverdueTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapOverdueTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.isRecurring, false);
 });
 
@@ -119,7 +144,12 @@ test("mapStaleTask: full mapping with due date, recurrence, and postponed_count"
     due: { date: "2026-08-01", is_recurring: true },
     postponed_count: 2,
   });
-  const out = mapStaleTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapStaleTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.id, "123");
   assert.equal(out.content, "Do the thing");
   assert.equal(out.projectId, "p1");
@@ -136,21 +166,40 @@ test("mapStaleTask: full mapping with due date, recurrence, and postponed_count"
 
 test("mapStaleTask: lastActivityAt falls back to added_at when updated_at is absent", () => {
   const task = makeTask({ added_at: "2026-01-01T00:00:00Z", updated_at: undefined });
-  const out = mapStaleTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapStaleTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.lastActivityAt, "2026-01-01");
   assert.equal(out.createdAt, "2026-01-01");
 });
 
 test("mapStaleTask: omits dueDate/isRecurring when the task has no due", () => {
-  const task = makeTask({ due: null, added_at: "2026-01-01T00:00:00Z", updated_at: "2026-05-01T00:00:00Z" });
-  const out = mapStaleTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const task = makeTask({
+    due: null,
+    added_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-05-01T00:00:00Z",
+  });
+  const out = mapStaleTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal("dueDate" in out, false);
   assert.equal("isRecurring" in out, false);
 });
 
 test("mapStaleTask: omits timesRescheduled when postponed_count is absent", () => {
   const task = makeTask({ added_at: "2026-01-01T00:00:00Z", updated_at: "2026-05-01T00:00:00Z" });
-  const out = mapStaleTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapStaleTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal("timesRescheduled" in out, false);
 });
 
@@ -160,7 +209,12 @@ test("mapStaleTask: falls back to placeholder projectName when the id isn't in t
     added_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-05-01T00:00:00Z",
   });
-  const out = mapStaleTask(task, new Map([["p1", "Work"]]), "UTC", new Date("2026-07-05T00:00:00Z"));
+  const out = mapStaleTask(
+    task,
+    new Map([["p1", "Work"]]),
+    "UTC",
+    new Date("2026-07-05T00:00:00Z"),
+  );
   assert.equal(out.projectName, "(unknown project)");
 });
 
@@ -195,11 +249,11 @@ test("valid reschedule with dueDate parses", () => {
   assert.equal(result.success, true);
 });
 
-test("valid reschedule with dueString parses", () => {
+test("relative dueString cannot bind an exact date", () => {
   const result = ChangesArraySchema.safeParse([
     { taskId: "1", action: "reschedule", params: { dueString: "next monday" } },
   ]);
-  assert.equal(result.success, true);
+  assert.equal(result.success, false);
 });
 
 test("reschedule with neither dueDate nor dueString is rejected", () => {
@@ -209,15 +263,18 @@ test("reschedule with neither dueDate nor dueString is rejected", () => {
 
 test("set_priority requires an integer 1-4", () => {
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 4 } }]).success,
+    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 4 } }])
+      .success,
     true,
   );
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 5 } }]).success,
+    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 5 } }])
+      .success,
     false,
   );
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 0 } }]).success,
+    ChangesArraySchema.safeParse([{ taskId: "1", action: "set_priority", params: { priority: 0 } }])
+      .success,
     false,
   );
 });
@@ -237,12 +294,14 @@ test("move_to_project requires projectName", () => {
 
 test("reword requires non-empty content", () => {
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "reword", params: { content: "" } }]).success,
+    ChangesArraySchema.safeParse([{ taskId: "1", action: "reword", params: { content: "" } }])
+      .success,
     false,
   );
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "reword", params: { content: "New text" } }])
-      .success,
+    ChangesArraySchema.safeParse([
+      { taskId: "1", action: "reword", params: { content: "New text" } },
+    ]).success,
     true,
   );
 });
@@ -257,8 +316,9 @@ test("apply_label requires a label", () => {
     false,
   );
   assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "apply_label", params: { label: "waiting" } }])
-      .success,
+    ChangesArraySchema.safeParse([
+      { taskId: "1", action: "apply_label", params: { label: "waiting" } },
+    ]).success,
     true,
   );
 });
@@ -268,44 +328,25 @@ test("unknown action is rejected", () => {
   assert.equal(result.success, false);
 });
 
-test("split requires at least 2 subtasks", () => {
-  assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "split", params: { subtasks: ["only one"] } }])
-      .success,
-    false,
-  );
-});
-
-test("split rejects an empty string among subtasks", () => {
-  assert.equal(
-    ChangesArraySchema.safeParse([
-      { taskId: "1", action: "split", params: { subtasks: ["Book flights", ""] } },
-    ]).success,
-    false,
-  );
-});
-
-test("split rejects more than 20 subtasks", () => {
-  const subtasks = Array.from({ length: 21 }, (_, i) => `Step ${i + 1}`);
-  assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "split", params: { subtasks } }]).success,
-    false,
-  );
-});
-
-test("split with 2-20 valid subtasks passes", () => {
+test("split is rejected even with valid subtasks because it requires multiple writes", () => {
   assert.equal(
     ChangesArraySchema.safeParse([
       { taskId: "1", action: "split", params: { subtasks: ["Book flights", "Book hotel"] } },
     ]).success,
-    true,
-  );
-  const subtasks = Array.from({ length: 20 }, (_, i) => `Step ${i + 1}`);
-  assert.equal(
-    ChangesArraySchema.safeParse([{ taskId: "1", action: "split", params: { subtasks } }]).success,
-    true,
+    false,
   );
 });
+for (const [name, params] of Object.entries({
+  "impossible date": { dueDate: "2026-02-30" },
+  "ambiguous date": { dueDate: "2026-03-10", dueString: "tomorrow" },
+  "extra fields": { dueDate: "2026-03-10", priority: 4 },
+}))
+  test("reschedule refuses " + name, () => {
+    assert.equal(
+      ChangeItemSchema.safeParse({ taskId: "1", action: "reschedule", params }).success,
+      false,
+    );
+  });
 
 test("one bad item rejects the whole batch (documented discriminated-union behavior)", () => {
   const result = ChangesArraySchema.safeParse([
@@ -316,7 +357,7 @@ test("one bad item rejects the whole batch (documented discriminated-union behav
 });
 
 // ---------------------------------------------------------------------------
-// executeChange: mocked fetch, zero live API calls
+// send: mocked fetch, zero live API calls
 // ---------------------------------------------------------------------------
 
 type MockResponse = { status: number; body?: unknown };
@@ -345,138 +386,58 @@ before(() => {
   process.env.TODOIST_API_TOKEN = "test-token";
 });
 
-test("executeChange: reschedule sends due_date", async () => {
-  const mock = installFetchMock([{ status: 204 }]);
-  try {
-    const result = await executeChange({
-      taskId: "1",
-      action: "reschedule",
-      params: { dueDate: "2026-07-10" },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(mock.calls.length, 1);
-    assert.match(mock.calls[0].url, /\/tasks\/1$/);
-    const sentBody = JSON.parse(String(mock.calls[0].init?.body));
-    assert.deepEqual(sentBody, { due_date: "2026-07-10" });
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: complete calls close", async () => {
-  const mock = installFetchMock([{ status: 204 }]);
-  try {
-    const result = await executeChange({ taskId: "42", action: "complete" });
-    assert.equal(result.ok, true);
-    assert.match(mock.calls[0].url, /\/tasks\/42\/close$/);
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: move_to_project finds existing project by case-insensitive name", async () => {
-  const mock = installFetchMock([
-    { status: 200, body: { results: [{ id: "p9", name: "Someday/Maybe" }], next_cursor: null } },
-    { status: 204 }, // move
-  ]);
-  try {
-    const result = await executeChange({
-      taskId: "1",
-      action: "move_to_project",
-      params: { projectName: "someday/maybe" },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(mock.calls.length, 2);
-    assert.match(mock.calls[1].url, /\/tasks\/1\/move$/);
-    const sentBody = JSON.parse(String(mock.calls[1].init?.body));
-    assert.deepEqual(sentBody, { project_id: "p9" });
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: move_to_project creates the project when missing", async () => {
-  const mock = installFetchMock([
-    { status: 200, body: { results: [], next_cursor: null } },
-    { status: 200, body: { id: "new1", name: "Someday/Maybe" } }, // create
-    { status: 204 }, // move
-  ]);
-  try {
-    const result = await executeChange({
-      taskId: "1",
-      action: "move_to_project",
-      params: { projectName: "Someday/Maybe" },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(mock.calls.length, 3);
-    assert.match(mock.calls[1].url, /\/projects$/);
-    assert.match(mock.calls[2].url, /\/tasks\/1\/move$/);
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: apply_label appends to existing labels without duplicating", async () => {
-  const mock = installFetchMock([
-    { status: 200, body: { id: "1", content: "x", project_id: "p1", priority: 1, due: null, labels: ["a"] } },
-    { status: 204 },
-  ]);
-  try {
-    const result = await executeChange({ taskId: "1", action: "apply_label", params: { label: "b" } });
-    assert.equal(result.ok, true);
-    const sentBody = JSON.parse(String(mock.calls[1].init?.body));
-    assert.deepEqual(sentBody.labels, ["a", "b"]);
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: reports failure per item on a 401 without throwing", async () => {
-  const mock = installFetchMock([{ status: 401 }]);
-  try {
-    const result = await executeChange({ taskId: "1", action: "complete" });
-    assert.equal(result.ok, false);
-    assert.match(result.error ?? "", /401/);
-  } finally {
-    mock.restore();
-  }
-});
-
-test("executeChange: split creates N sub-tasks in order with the right bodies", async () => {
-  const mock = installFetchMock([{ status: 204 }, { status: 204 }, { status: 204 }]);
-  try {
-    const result = await executeChange({
-      taskId: "42",
-      action: "split",
-      params: { subtasks: ["Book flights", "Book hotel", "Pack bags"] },
-    });
-    assert.equal(result.ok, true);
-    assert.equal(mock.calls.length, 3);
-    for (const call of mock.calls) {
-      assert.match(call.url, /\/tasks$/);
+const current = Task.parse(
+  makeTask({ labels: ["work"], due: { date: "2026-07-01", is_recurring: false } }),
+);
+for (const [action, params, path, body] of [
+  ["reschedule", { dueDate: "2026-07-10" }, "/tasks/123", { due_date: "2026-07-10" }],
+  ["complete", undefined, "/tasks/123/close", undefined],
+  ["move_to_project", { projectName: "archive" }, "/tasks/123/move", { project_id: "target" }],
+  ["apply_label", { label: "waiting" }, "/tasks/123", { labels: ["work", "waiting"] }],
+  ["set_priority", { priority: 2 }, "/tasks/123", { priority: 2 }],
+  ["reword", { content: "Book train" }, "/tasks/123", { content: "Book train" }],
+] as const)
+  test("single POST contract for " + action, async () => {
+    const mock = installFetchMock([{ status: 204 }]);
+    try {
+      const c = ChangeItemSchema.parse({
+        taskId: current.id,
+        action,
+        ...(params ? { params } : {}),
+      });
+      const edit = diff(current, c, "2026-07-02", "UTC", [{ id: "target", name: "Archive" }]);
+      await send(current, edit);
+      assert.equal(mock.calls.length, 1);
+      assert.equal(mock.calls[0].url, "https://api.todoist.com/api/v1" + path);
+      assert.equal(mock.calls[0].init?.method, "POST");
+      assert.equal(mock.calls[0].init?.body, JSON.stringify(body));
+    } finally {
+      mock.restore();
     }
-    const bodies = mock.calls.map((c) => JSON.parse(String(c.init?.body)));
-    assert.deepEqual(bodies, [
-      { content: "Book flights", parent_id: "42" },
-      { content: "Book hotel", parent_id: "42" },
-      { content: "Pack bags", parent_id: "42" },
-    ]);
-  } finally {
-    mock.restore();
-  }
-});
+  });
 
-test("executeChange: split reports partial creation on a mid-way failure", async () => {
-  const mock = installFetchMock([{ status: 204 }, { status: 204 }, { status: 500, body: "boom" }]);
+test("ambiguous and absent destinations never create a project", () => {
+  const c = ChangeItemSchema.parse({
+    taskId: "123",
+    action: "move_to_project",
+    params: { projectName: "Archive" },
+  });
+  for (const projects of [
+    [],
+    [
+      { id: "a", name: "archive" },
+      { id: "b", name: "Archive" },
+    ],
+  ])
+    assert.throws(() => diff(current, c, "2026-07-02", "UTC", projects));
+});
+test("write errors surface without task or response text", async () => {
+  const mock = installFetchMock([{ status: 500, body: "private" }]);
   try {
-    const result = await executeChange({
-      taskId: "42",
-      action: "split",
-      params: { subtasks: ["Book flights", "Book hotel", "Pack bags", "Buy sunscreen", "Print tickets"] },
-    });
-    assert.equal(result.ok, false);
-    assert.match(result.error ?? "", /created 2\/5 sub-tasks before failing/);
-    assert.equal(mock.calls.length, 3); // stopped after the failing 3rd call
+    await assert.rejects(
+      send(current, { action: "complete", from: "open", to: "complete" }),
+      /^Error: Todoist API error 500$/,
+    );
   } finally {
     mock.restore();
   }
@@ -491,7 +452,10 @@ test("paginate follows next_cursor across 2 pages and concatenates results", asy
     {
       status: 200,
       body: {
-        results: [{ id: "1", name: "First" }, { id: "2", name: "Second" }],
+        results: [
+          { id: "1", name: "First" },
+          { id: "2", name: "Second" },
+        ],
         next_cursor: "page2cursor",
       },
     },
