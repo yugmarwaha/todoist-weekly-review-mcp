@@ -9,22 +9,19 @@
  * Returns the local calendar date (YYYY-MM-DD) for `date` in the given IANA
  * timezone, using the en-CA locale trick (en-CA formats as YYYY-MM-DD).
  */
+const formatters = new Map<string, Intl.DateTimeFormat>();
 export function localDateString(date: Date, timezone: string): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
+  let formatter = formatters.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
       timeZone: timezone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).format(date);
-  } catch {
-    // Invalid/unknown timezone: fall back to the server's local date.
-    return new Intl.DateTimeFormat("en-CA", {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(date);
+    });
+    formatters.set(timezone, formatter);
   }
+  return formatter.format(date);
 }
 
 /**
@@ -56,4 +53,17 @@ export function daysOverdue(dueDate: string, timezone: string, now: Date = new D
 
   const msPerDay = 24 * 60 * 60 * 1000;
   return Math.round((today - due) / msPerDay);
+}
+
+export function calendarDay(value: string, timezone: string): string {
+  const day = value.slice(0, 10);
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || new Date(day).toISOString().slice(0, 10) !== day)
+    throw new Error("Invalid Todoist calendar date");
+  if (value === day) return day;
+  if (!/^T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/.test(value.slice(10)))
+    throw new Error("Invalid Todoist timestamp");
+  const fixed = /Z$|[+-]\d\d:\d\d$/.test(value);
+  const instant = new Date(fixed ? value : value + "Z");
+  if (!Number.isFinite(+instant)) throw new Error("Invalid Todoist timestamp");
+  return fixed ? localDateString(instant, timezone) : day;
 }
